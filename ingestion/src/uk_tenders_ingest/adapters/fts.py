@@ -11,8 +11,7 @@ from collections.abc import Iterator
 from typing import Any
 
 from ..config import SOURCE_FTS, SOURCES, SourceConfig
-from ..http_client import get_json
-from .base import Adapter
+from .base import Adapter, walk_packages
 
 
 class FTSAdapter(Adapter):
@@ -34,23 +33,12 @@ class FTSAdapter(Adapter):
         self.page_limit = page_limit
 
     def iter_releases(self, window_from: str, window_to: str) -> Iterator[dict[str, Any]]:
-        url = (
-            f"{self.cfg.base_url}/ocdsReleasePackages"
-            f"?limit={self.page_limit}&updatedFrom={window_from}&updatedTo={window_to}"
+        yield from walk_packages(
+            lambda limit: f"{self.cfg.base_url}/ocdsReleasePackages"
+            f"?limit={limit}&updatedFrom={window_from}&updatedTo={window_to}",
+            self.page_limit,
+            timeout_s=self.timeout_s, max_retries=self.max_retries, session=self.session,
         )
-        while url:
-            pkg = get_json(
-                url,
-                timeout_s=self.timeout_s,
-                max_retries=self.max_retries,
-                session=self.session,
-            )
-            yield from pkg.get("releases", []) or []
-            links = pkg.get("links")
-            # Termination signal (FTS, verified): the `links` key disappears. Guard against
-            # a present-but-falsy/non-string `next` (would otherwise loop or error).
-            nxt = links.get("next") if isinstance(links, dict) else None
-            url = nxt if isinstance(nxt, str) and nxt else None
 
     def notice_url(self, release: dict[str, Any]) -> str:
         notice_id = release.get("id") or release.get("ocid", "")

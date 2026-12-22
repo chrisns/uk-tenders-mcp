@@ -6,6 +6,7 @@ import pytest
 import requests
 
 from uk_tenders_ingest.__main__ import _default_nightly_window
+from uk_tenders_ingest.adapters.fts import FTSAdapter
 from uk_tenders_ingest.compile import _num
 from uk_tenders_ingest.config import Settings
 from uk_tenders_ingest.gaps import confirm, find_gaps, suspect_days
@@ -95,3 +96,28 @@ def test_bank_holiday_is_not_a_gap_when_source_agrees():
     assert not confirm(day, 14, Upstream(14))
     assert confirm(day, 1, Upstream(463))
     assert find_gaps(COUNTS | {day: 1}, START, END, Upstream(1)) == []
+
+
+class Portal:
+    """Serves releases a, b, c, but its second page links to itself at any limit in `broken`."""
+
+    def __init__(self, broken):
+        self.broken = broken
+
+    def get(self, url, **_k):
+        limit = int(url.split("limit=")[1].split("&")[0])
+        if "cursor" not in url:
+            return Resp({"releases": [{"id": "a"}], "links": {"next": f"u?limit={limit}&cursor=2"}})
+        if limit in self.broken:
+            return Resp({"releases": [{"id": "b"}], "links": {"next": url}})
+        return Resp({"releases": [{"id": "b"}, {"id": "c"}]})
+
+
+def test_self_linking_page_restarts_smaller_without_duplicates():
+    got = FTSAdapter(session=Portal({100, 50})).iter_releases("f", "t")
+    assert [r["id"] for r in got] == ["a", "b", "c"]
+
+
+def test_window_that_always_loops_fails():
+    with pytest.raises(RuntimeError, match="loops"):
+        list(FTSAdapter(session=Portal({100, 50, 25, 12})).iter_releases("f", "t"))

@@ -12,8 +12,7 @@ from collections.abc import Iterator
 from typing import Any
 
 from ..config import SOURCE_CONTRACTS_FINDER, SOURCES, SourceConfig
-from ..http_client import get_json
-from .base import Adapter
+from .base import Adapter, walk_packages
 
 _TRAILING_NUM = re.compile(r"-\d+$")
 
@@ -29,16 +28,12 @@ class ContractsFinderAdapter(Adapter):
         self.page_limit = page_limit
 
     def iter_releases(self, window_from: str, window_to: str) -> Iterator[dict[str, Any]]:
-        url = (
-            f"{self.cfg.base_url}/Published/Notices/OCDS/Search"
-            f"?limit={self.page_limit}&publishedFrom={window_from}&publishedTo={window_to}"
+        yield from walk_packages(
+            lambda limit: f"{self.cfg.base_url}/Published/Notices/OCDS/Search"
+            f"?limit={limit}&publishedFrom={window_from}&publishedTo={window_to}",
+            self.page_limit,
+            timeout_s=self.timeout_s, max_retries=self.max_retries, session=self.session,
         )
-        while url:
-            pkg = get_json(url, timeout_s=self.timeout_s, max_retries=self.max_retries, session=self.session)
-            yield from pkg.get("releases", []) or []
-            links = pkg.get("links")
-            nxt = links.get("next") if isinstance(links, dict) else None
-            url = nxt if isinstance(nxt, str) and nxt else None
 
     def notice_url(self, release: dict[str, Any]) -> str:
         nid = release.get("id") or release.get("ocid", "")
