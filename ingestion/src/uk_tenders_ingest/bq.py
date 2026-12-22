@@ -147,12 +147,9 @@ class BigQueryLoader:
         if not rows:
             return
         stage = self._load_stage(dataset, table, rows, json_cols)
-        ocids = sorted({r["ocid"] for r in rows})
+        # Delete only what has a replacement: a rejected row must not take its old version with it.
         self.client.query(
-            f"DELETE FROM {self._t(dataset, table)} WHERE ocid IN UNNEST(@o)",
-            job_config=bigquery.QueryJobConfig(
-                query_parameters=[bigquery.ArrayQueryParameter("o", "STRING", ocids)]
-            ),
+            f"DELETE FROM {self._t(dataset, table)} WHERE ocid IN (SELECT ocid FROM `{stage}`)"
         ).result()
         self.client.query(
             f"INSERT INTO {self._t(dataset, table)} "

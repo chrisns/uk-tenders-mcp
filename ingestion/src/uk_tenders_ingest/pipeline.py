@@ -89,16 +89,9 @@ def _scalars(release: dict, adapter) -> dict:
         "updated": None,
         "title": comp.as_text(tender.get("title")),
         "buyer_name": comp.as_text(buyer_name),
-        "value_amount": _num(value.get("amount")),
+        "value_amount": comp._num(value.get("amount")),
         "value_currency": comp.as_text(value.get("currency")),
     }
-
-
-def _num(v):
-    try:
-        return float(v)
-    except (TypeError, ValueError):
-        return None
 
 
 def event_row(release: dict, source: str, adapter, run_id: str, load_date: str) -> dict:

@@ -6,6 +6,7 @@ import pytest
 import requests
 
 from uk_tenders_ingest.__main__ import _default_nightly_window
+from uk_tenders_ingest.compile import _num
 from uk_tenders_ingest.config import Settings
 from uk_tenders_ingest.gaps import confirm, find_gaps, suspect_days
 from uk_tenders_ingest.http_client import get_json
@@ -56,6 +57,12 @@ def test_nightly_resumes_from_last_success():
     )
     recent, _ = _default_nightly_window(settings, datetime.now(UTC) - timedelta(hours=1))
     assert recent[:16] == _default_nightly_window(settings)[0][:16]
+
+
+def test_amounts_fit_bigquery_numeric():
+    assert _num(2969215.9800000004) == 2969215.98
+    assert _num("12.5") == 12.5
+    assert _num("nan") is None and _num("inf") is None and _num(None) is None
 
 
 START, END = date(2026, 6, 1), date(2026, 6, 15)
