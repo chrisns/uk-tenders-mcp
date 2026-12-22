@@ -9,6 +9,7 @@ a staging table. Datasets enforce a least-privilege read boundary (ADR-0001/0003
 from __future__ import annotations
 
 import json
+from datetime import date, datetime
 from typing import Any
 
 from google.cloud import bigquery
@@ -23,6 +24,12 @@ def _jsonify(rows: list[dict[str, Any]], json_cols: tuple[str, ...]) -> list[dic
                 rr[c] = json.dumps(rr[c], ensure_ascii=False)
         out.append(rr)
     return out
+
+
+def _warn_dropped(target: str, sent: int, loaded: int | None) -> None:
+    """max_bad_records skips malformed rows silently; say so, or the loss is invisible."""
+    if loaded is not None and loaded < sent:
+        print(f"WARNING: {target}: BigQuery rejected {sent - loaded} of {sent} rows", flush=True)
 
 
 class BigQueryLoader:
@@ -69,6 +76,7 @@ class BigQueryLoader:
             ),
         )
         job.result()
+        _warn_dropped(target, len(rows), job.output_rows)
         return f"{self.project}.{dataset}.{stage}"
 
     # ------------------------------------------------------------- event log
@@ -100,6 +108,7 @@ class BigQueryLoader:
             ),
         )
         job.result()
+        _warn_dropped("release_event_log", len(rows), job.output_rows)
         return job.output_rows or len(rows)
 
     def affected_ocids(self, content_hashes: list[str]) -> list[str]:
@@ -183,6 +192,31 @@ class BigQueryLoader:
                 bigquery.ScalarQueryParameter("wt", "TIMESTAMP", row.get("window_to")),
             ]),
         ).result()
+
+    def last_nightly_window_to(self, source: str) -> datetime | None:
+        """End of the newest window a nightly run completed: where the next one must resume."""
+        rows = list(self.client.query(
+            f"SELECT MAX(window_to) AS w FROM {self._t(self.raw, 'ingest_run')} "
+            f"WHERE source=@source AND mode='nightly' AND status='success'",
+            job_config=bigquery.QueryJobConfig(query_parameters=[
+                bigquery.ScalarQueryParameter("source", "STRING", source),
+            ]),
+        ).result())
+        return rows[0]["w"] if rows else None
+
+    def daily_releases(self, source: str, days: int) -> dict[date, int]:
+        """Releases held per release date over the last `days` complete days."""
+        rows = self.client.query(
+            f"SELECT DATE(release_date) AS d, COUNT(DISTINCT release_id) AS n "
+            f"FROM {self._t(self.raw, 'release_event_log')} WHERE source=@source "
+            f"AND DATE(release_date) >= DATE_SUB(CURRENT_DATE(), INTERVAL @days DAY) "
+            f"AND DATE(release_date) < CURRENT_DATE() GROUP BY d",
+            job_config=bigquery.QueryJobConfig(query_parameters=[
+                bigquery.ScalarQueryParameter("source", "STRING", source),
+                bigquery.ScalarQueryParameter("days", "INT64", days),
+            ]),
+        ).result()
+        return {r["d"]: r["n"] for r in rows}
 
     def finish_ingest_run(self, run_id: str, status: str, seen: int, loaded: int, err: str | None) -> None:
         self.client.query(

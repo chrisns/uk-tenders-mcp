@@ -169,10 +169,12 @@ def run(
          "window_from": _fmt(_parse(window_from)), "window_to": _fmt(_parse(window_to))}
     )
     seen = loaded = processes = changes = win = 0
+    truncated = False
     try:
         for wf, wt in windows(window_from, window_to, settings.window_days):
             win += 1
             if max_windows and win > max_windows:
+                truncated = True
                 break
             win_rows: list[dict] = []
             for rel in adapter.iter_releases(wf, wt):
@@ -198,8 +200,12 @@ def run(
                 loader.finish_ingest_run(run_id, "running", seen, loaded, None)
             progress(f"[{source}] {wf[:10]}→{wt[:10]} | seen={seen} loaded={loaded} processes={processes}")
             if max_releases and seen >= max_releases:
+                truncated = True
                 break
-        loader.finish_ingest_run(run_id, "success", seen, loaded, None)
+        # A capped run did not cover its window, so it must not count as a resume point.
+        loader.finish_ingest_run(
+            run_id, "partial" if truncated else "success", seen, loaded, None
+        )
         loader.upsert_source_status(source)
         progress(f"[{source}] DONE: releases={seen} loaded={loaded} processes={processes} changes={changes}")
         return {"run_id": run_id, "releases": seen, "loaded": loaded,

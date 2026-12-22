@@ -17,13 +17,20 @@ import sys
 from datetime import UTC, datetime, timedelta
 
 from .config import ALL_SOURCES, SOURCE_FTS, SOURCES, Settings
-from .pipeline import run
+from .gaps import LOOKBACK_DAYS, find_gaps
+from .pipeline import make_adapter, run
 from .scrape_ingest import SCRAPE_RUNNERS
 
 
-def _default_nightly_window(settings: Settings) -> tuple[str, str]:
+def _default_nightly_window(
+    settings: Settings, resume_from: datetime | None = None
+) -> tuple[str, str]:
+    """The last day plus lookback, reaching further back when earlier nights failed."""
     now = datetime.now(UTC)
-    frm = now - timedelta(minutes=settings.nightly_lookback_minutes) - timedelta(days=1)
+    lookback = timedelta(minutes=settings.nightly_lookback_minutes)
+    frm = now - lookback - timedelta(days=1)
+    if resume_from is not None:
+        frm = min(frm, resume_from - lookback)
     return frm.strftime("%Y-%m-%dT%H:%M:%S"), now.strftime("%Y-%m-%dT%H:%M:%S")
 
 
@@ -64,12 +71,16 @@ def main(argv: list[str] | None = None) -> int:
     excluded = {s.strip() for s in args.exclude.split(",") if s.strip()}
     sources = [s for s in sources if s not in excluded]
     summaries: list = []
+    failed: list[str] = []
     for src in sources:
         if args.mode == "backfill":
             frm = args.frm or SOURCES[src].backfill_floor
             to = args.to or datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%S")
         else:
-            d_from, d_to = _default_nightly_window(settings)
+            resume = None
+            if loader is not None and src not in SCRAPE_RUNNERS:
+                resume = loader.last_nightly_window_to(src)
+            d_from, d_to = _default_nightly_window(settings, resume)
             frm = args.frm or d_from
             to = args.to or d_to
         try:
@@ -88,6 +99,7 @@ def main(argv: list[str] | None = None) -> int:
                 summaries.append(summary)
         except Exception as exc:  # noqa: BLE001 — adapter isolation (ADR-0004): one source down ≠ all down
             print(f"[{src}] FAILED (isolated): {exc}")
+            failed.append(src)
             summaries.append({"source": src, "error": str(exc)})
 
     if args.match and not args.dry_run:
@@ -97,8 +109,26 @@ def main(argv: list[str] | None = None) -> int:
             settings.project, settings.raw_dataset, settings.public_dataset, settings.bq_location
         )})
 
+    # Only FTS publishes enough every weekday for a quiet day to mean something.
+    if args.mode == "nightly" and SOURCE_FTS in sources and loader is not None:
+        today = datetime.now(UTC).date()
+        try:
+            gaps = find_gaps(
+                loader.daily_releases(SOURCE_FTS, LOOKBACK_DAYS),
+                today - timedelta(days=LOOKBACK_DAYS), today, make_adapter(SOURCE_FTS, settings),
+            )
+            summaries.append({"gaps": [str(d) for d in gaps]})
+            if gaps:
+                failed.append("gaps")
+                print(f"ERROR: fts days missing from the index: {', '.join(map(str, gaps))}")
+        except Exception as exc:  # noqa: BLE001 — a failed check must not hide the run summary
+            failed.append("gaps")
+            print(f"[gaps] FAILED: {exc}")
+
     print(json.dumps(summaries, indent=2, default=str))
-    return 0
+    if failed:
+        print(f"ERROR: failed: {', '.join(failed)}")
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":

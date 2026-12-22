@@ -46,7 +46,7 @@ gcloud run jobs deploy uk-tenders-ingest \
   --image "${IMAGE}" --project "${PROJECT}" --region "${REGION}" \
   --service-account "${SA_EMAIL}" \
   --set-env-vars "GCP_PROJECT=${PROJECT},BQ_LOCATION=${BQ_LOCATION},VERTEX_PROJECT=${PROJECT},VERTEX_LOCATION=${VERTEX_LOCATION:-us-central1}" \
-  --max-retries 1 --task-timeout 3600 --quiet
+  --memory 2Gi --max-retries 1 --task-timeout 3600 --quiet
 # Args come from the image CMD (--source all --mode nightly --match); override per-execution if needed.
 
 echo ">> scheduler service account + nightly trigger"
