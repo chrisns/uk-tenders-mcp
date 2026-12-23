@@ -180,7 +180,10 @@ def run(
                 # affected OCIDs are exactly this window's releases (in memory) — no need to
                 # rescan the (growing) event log by content_hash.
                 affected = sorted({r["ocid"] for r in win_rows})
-                rel_by_ocid = loader.releases_for_ocids(affected) if affected else {}
+                if source != SOURCE_FTS:
+                    owned = loader.fts_ocids(affected)
+                    affected = [o for o in affected if o not in owned]
+                rel_by_ocid = loader.releases_for_ocids(affected, source) if affected else {}
                 compiled_rows, change_rows = [], []
                 for ocid, rels in rel_by_ocid.items():
                     compiled_rows.append(comp.project_process(ocid, source, rels, adapter))

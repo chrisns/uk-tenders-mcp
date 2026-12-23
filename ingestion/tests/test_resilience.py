@@ -11,6 +11,7 @@ from uk_tenders_ingest.compile import _num
 from uk_tenders_ingest.config import Settings
 from uk_tenders_ingest.gaps import confirm, find_gaps, suspect_days
 from uk_tenders_ingest.http_client import get_json
+from uk_tenders_ingest.scrape_ingest import _persist
 
 
 class Resp:
@@ -121,3 +122,25 @@ def test_self_linking_page_restarts_smaller_without_duplicates():
 def test_window_that_always_loops_fails():
     with pytest.raises(RuntimeError, match="loops"):
         list(FTSAdapter(session=Portal({100, 50, 25, 12})).iter_releases("f", "t"))
+
+
+class Loader:
+    def merge_event_log(self, rows):
+        self.events = rows
+
+    def fts_ocids(self, ocids):
+        return {"shared"} & set(ocids)
+
+    def replace_compiled(self, rows):
+        self.compiled = rows
+
+
+def test_scraped_rows_yield_to_fts_and_keep_only_the_newest_notice():
+    loader = Loader()
+    _persist(loader, "sell2wales", [
+        {"ocid": "shared", "title": "copy", "published_date": "2026-06-01"},
+        {"ocid": "own", "title": "award", "published_date": "2026-06-09"},
+        {"ocid": "own", "title": "tender", "published_date": "2026-06-01"},
+    ], "run", "2026-06-10", "nightly")
+    assert [(r["ocid"], r["title"]) for r in loader.compiled] == [("own", "award")]
+    assert len(loader.events) == 3

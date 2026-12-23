@@ -125,16 +125,31 @@ class BigQueryLoader:
         )
         return [r["ocid"] for r in job.result()]
 
-    def releases_for_ocids(self, ocids: list[str]) -> dict[str, list[dict]]:
-        """All raw releases for the given OCIDs (full history), for compilation."""
+    def fts_ocids(self, ocids: list[str]) -> set[str]:
+        """Which of these OCIDs Find a Tender has published. Its structured record outranks a
+        portal's copy of the same process (Welsh buyers publish to both under one OCID)."""
+        job = self.client.query(
+            f"SELECT DISTINCT ocid FROM {self._t(self.raw, 'release_event_log')} "
+            f"WHERE source='fts' AND ocid IN UNNEST(@o)",
+            job_config=bigquery.QueryJobConfig(
+                query_parameters=[bigquery.ArrayQueryParameter("o", "STRING", ocids)]
+            ),
+        )
+        return {r["ocid"] for r in job.result()}
+
+    def releases_for_ocids(self, ocids: list[str], source: str) -> dict[str, list[dict]]:
+        """One source's raw releases for the given OCIDs (full history), for compilation."""
         q = (
             f"SELECT ocid, raw_json FROM {self._t(self.raw, 'release_event_log')} "
-            f"WHERE ocid IN UNNEST(@o)"
+            f"WHERE source=@source AND ocid IN UNNEST(@o)"
         )
         job = self.client.query(
             q,
             job_config=bigquery.QueryJobConfig(
-                query_parameters=[bigquery.ArrayQueryParameter("o", "STRING", ocids)]
+                query_parameters=[
+                    bigquery.ArrayQueryParameter("o", "STRING", ocids),
+                    bigquery.ScalarQueryParameter("source", "STRING", source),
+                ]
             ),
         )
         out: dict[str, list[dict]] = {}
