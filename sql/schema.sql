@@ -41,7 +41,7 @@ CREATE TABLE IF NOT EXISTS `uk_tenders_raw.ingest_run`
   source          STRING    NOT NULL,
   started_at      TIMESTAMP NOT NULL,
   finished_at     TIMESTAMP,
-  status          STRING    NOT NULL,   -- running | success | failed
+  status          STRING    NOT NULL,   -- running | success | partial | failed
   mode            STRING,               -- backfill | nightly
   window_from     TIMESTAMP,
   window_to       TIMESTAMP,

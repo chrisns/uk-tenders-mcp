@@ -35,6 +35,9 @@ def get_json(
 ) -> dict[str, Any]:
     """GET a URL and parse JSON, retrying on 429/503 (honouring Retry-After) and 5xx.
 
+    Dropped connections, timeouts and a 200 with an unparseable body are retried too: one read
+    timeout used to end a multi-hour backfill, and one bad body lost a whole night.
+
     verify=False is used ONLY for the Proactis portals (PCS/Sell2Wales), which serve an
     incomplete TLS chain; the data is public, read-only OGL. TODO: bundle the intermediate
     CA and re-enable verification.
@@ -43,9 +46,17 @@ def get_json(
     attempt = 0
     while True:
         attempt += 1
-        resp = sess.get(url, headers=_DEFAULT_HEADERS, timeout=timeout_s, verify=verify)
-        if resp.status_code == 200:
-            return resp.json()
+        try:
+            resp = sess.get(url, headers=_DEFAULT_HEADERS, timeout=timeout_s, verify=verify)
+            if resp.status_code == 200:
+                return resp.json()
+        except (requests.ConnectionError, requests.Timeout,
+                requests.exceptions.ChunkedEncodingError, ValueError) as exc:
+            if attempt > max_retries:
+                raise
+            print(f"retry {attempt}/{max_retries} after {type(exc).__name__}: {url}", flush=True)
+            sleep(min(2**attempt, 60))
+            continue
         # 403 is Contracts Finder's rate-limit signal (not auth); back off and retry.
         if resp.status_code in (403, 429, 503) or 500 <= resp.status_code < 600:
             if attempt > max_retries:

@@ -51,12 +51,22 @@ def _event(p: dict, source: str, run_id: str, load_date: str) -> dict:
     }
 
 
+def _current(rows: list[dict]) -> list[dict]:
+    """The newest notice per OCID: the index holds one row per process, not one per notice."""
+    def age(p: dict) -> tuple:
+        number = "".join(c for c in str(p.get("_web_id") or "") if c.isdigit())
+        return str(p.get("last_updated") or p.get("published_date") or ""), int(number or 0)
+
+    return list({p["ocid"]: p for p in sorted(rows, key=age)}.values())
+
+
 def _persist(loader, source: str, rows: list[dict], run_id: str, load_date: str, mode: str) -> int:
     if not rows:
         return 0
     events = [_event(p, source, run_id, load_date) for p in rows]
-    compiled = [_compiled(p) for p in rows]
     loader.merge_event_log(events)                 # content_hash idempotent
+    owned = loader.fts_ocids(sorted({p["ocid"] for p in rows}))
+    compiled = [_compiled(p) for p in _current(rows) if p["ocid"] not in owned]
     loader.replace_compiled(compiled)              # delete-by-ocid + insert (idempotent per ocid)
     return len(rows)
 

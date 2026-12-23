@@ -151,10 +151,15 @@ def _stage(tags: set[str]) -> str:
 
 
 def _num(value: Any) -> float | None:
+    """A float BigQuery NUMERIC accepts: at most 9 decimals and 29 integer digits.
+
+    Float noise such as 2969215.9800000004 has 10 decimals, and BigQuery rejects the whole row.
+    """
     try:
-        return float(value)
-    except (TypeError, ValueError):
+        n = round(float(value), 9)
+    except (TypeError, ValueError, OverflowError):
         return None
+    return n if abs(n) < 1e29 else None
 
 
 def as_text(value: Any) -> str | None:
@@ -219,7 +224,7 @@ def project_process(
             awarded_by_ccy[ccy] = awarded_by_ccy.get(ccy, 0.0) + amount
 
     awarded_currency = max(awarded_by_ccy, key=awarded_by_ccy.get) if awarded_by_ccy else None
-    awarded_amount = awarded_by_ccy.get(awarded_currency) if awarded_currency else None
+    awarded_amount = _num(awarded_by_ccy.get(awarded_currency)) if awarded_currency else None
 
     parties_out = [
         {"id": as_text(p.get("id")), "name": as_text(p.get("name")), "roles": p.get("roles") or []}

@@ -154,7 +154,7 @@ resource "google_cloud_run_v2_job" "ingest" {
           name  = "BQ_PUBLIC_DATASET"
           value = var.public_dataset
         }
-        resources { limits = { cpu = "1", memory = "1Gi" } }
+        resources { limits = { cpu = "1", memory = "2Gi" } }
       }
     }
   }
